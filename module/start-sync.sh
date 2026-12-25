@@ -2,6 +2,9 @@
 # Start the sync daemon after loading Tosya or applying a userspace hot update.
 umask 022
 MODDIR=${0%/*}
+CFG=
+[ -f /data/adb/tosya/own ] && [ -f /data/adb/tosya/config.json ] &&
+  CFG="--config /data/adb/tosya/config.json"
 
 read_sync_pid() {
   read -r _pid _seq _protocol < "$_lock" || return 1
@@ -90,6 +93,7 @@ if [ -x "$MODDIR/bin/tosya-sync" ]; then
       retire_previous_sync || exit 0
     fi
     exec "$MODDIR/bin/tosya-sync" \
+      $CFG \
       --quiet \
       "$_mode" \
       --state-dir "$MODDIR/state" \

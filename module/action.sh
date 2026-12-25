@@ -2,6 +2,9 @@
 umask 022
 MODDIR=${0%/*}
 LOG="$MODDIR/state/sync.log"
+CFG=
+[ -f /data/adb/tosya/own ] && [ -f /data/adb/tosya/config.json ] &&
+  CFG="--config /data/adb/tosya/config.json"
 CTL="$MODDIR/bin/tosya-sync"
 
 echo "========================================"
@@ -44,7 +47,7 @@ elif "$CTL" ping >/dev/null 2>&1; then
       fi
     done
   fi
-  "$CTL" --once --state-dir "$MODDIR/state" --log "$LOG" --status-prop "$MODDIR/module.prop"
+  "$CTL" $CFG --once --state-dir "$MODDIR/state" --log "$LOG" --status-prop "$MODDIR/module.prop"
   rc=$?
 else
   echo "[sync] kernel module unavailable, full reboot required"
