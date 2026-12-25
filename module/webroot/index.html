@@ -1,0 +1,145 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tosya</title>
+<style>
+:root{--bg:#f3f5f4;--fg:#17201d;--card:#fff;--line:#d5dcd9;--acc:#0b6e55;--on:#fff;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#101413;--fg:#e4ebe8;--card:#1a211f;--line:#303a37;--acc:#5fd3ae;--on:#06251c;color-scheme:dark}}
+body{margin:0;padding:14px;background:var(--bg);color:var(--fg);font:15px system-ui,sans-serif}
+h2{font-size:17px;margin:22px 0 8px}
+button,select,input,textarea{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+select,input[type=search],textarea{width:100%;box-sizing:border-box;margin:3px 0}
+.p{background:var(--acc);color:var(--on)}
+pre{background:var(--card);border-radius:8px;padding:10px;overflow:auto;max-height:220px;font-size:12px;white-space:pre-wrap}
+#apps{max-height:45vh;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+#apps label{display:flex;gap:10px;padding:9px;border-bottom:1px solid var(--line);word-break:break-all}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+</style>
+<div class="row"><b style="flex:1;font-size:26px">Tosya</b><button id="lang">中文</button></div>
+<div class="row"><button data-a="status">Status</button><button data-a="sync">Sync now</button><button data-a="log">Log</button></div>
+<pre id="out"></pre>
+<h2>Rule source</h2>
+<select id="src"><option value="hma">Follow HMA (automatic sync)</option><option value="own">Use my own rules</option></select>
+<button data-a="setSrc">Set source</button>
+<h2>My rules</h2>
+<label><input type="checkbox" id="enabled"> <span>Rules on</span></label>
+<select id="global"><option value="black">Hide the ticked apps</option><option value="allow">Hide all except allowed apps</option><option value="all">Hide all other user apps</option></select>
+<select id="callerMode"><option value="all">Apply to all user apps</option><option value="scoped">Apply to chosen apps only</option></select>
+<label><input type="checkbox" id="allowSystem"> <span>Keep system apps visible</span></label>
+<h2>Apps</h2>
+<select id="which"><option value="hide">Apps to hide (every rule)</option><option value="allow">Allowed apps</option><option value="scope">Affected apps</option><option value="exempt">Exempt apps</option><option value="per">One app's own rule</option></select>
+<div id="perBox"><select id="caller"></select><select id="perMode"><option value="">No own rule</option><option value="black">Hide the ticked apps</option><option value="allow">Hide all except ticked apps</option></select></div>
+<input type="search" id="q" placeholder="Search apps">
+<select id="filter"><option value="all">All apps</option><option value="user">User apps</option><option value="system">System apps</option><option value="sel">Ticked</option></select>
+<div class="row"><button data-a="preset">Tick sensitive apps</button><button data-a="clear">Clear list</button></div>
+<div id="apps"></div>
+<div class="row"><button class="p" data-a="save">Save rules</button><button data-a="discard">Discard changes</button></div>
+<h2>Import</h2>
+<div class="row"><button data-a="live">Read HMA on this phone</button><button data-a="paste">Import pasted JSON</button><button data-a="drop">Remove imported rules</button></div>
+<input type="file" id="file" accept=".json">
+<textarea id="json" rows="3" placeholder="Paste HMA export here"></textarea>
+<h2>Rule simulator</h2>
+<select id="simA"></select><select id="simB"></select><button data-a="sim">Check saved rules</button>
+<h2>Config</h2>
+<div class="row"><button data-a="view">View config</button><button data-a="reset">Reset my rules</button></div>
+<script>
+const D='/data/adb/tosya',F=D+'/config.json',U=D+'/ui.json',T='/data/adb/modules/tosya/bin/tosya-sync';
+const ZH={'Status':'状态','Sync now':'立即同步','Log':'日志','Rule source':'规则来源','Follow HMA (automatic sync)':'跟随 HMA（自动同步）','Use my own rules':'使用自定义规则','Set source':'设定来源','My rules':'我的规则','Rules on':'启用规则','Hide the ticked apps':'隐藏勾选的应用','Hide all except allowed apps':'仅放行白名单应用','Hide all other user apps':'隐藏全部其他用户应用','Apply to all user apps':'作用于所有用户应用','Apply to chosen apps only':'仅作用于选中的应用','Keep system apps visible':'系统应用保持可见','Apps':'应用','Apps to hide (every rule)':'要隐藏的应用（所有规则）','Allowed apps':'白名单应用','Affected apps':'受控应用','Exempt apps':'免过滤应用',"One app's own rule":'单个应用的独立规则','No own rule':'无独立规则','Hide all except ticked apps':'仅放行勾选的应用','Search apps':'搜索应用','All apps':'全部','User apps':'第三方','System apps':'系统','Ticked':'已勾选','Tick sensitive apps':'勾选常见敏感应用','Clear list':'清空列表','Save rules':'保存规则','Discard changes':'放弃更改','Import':'导入','Read HMA on this phone':'读取本机 HMA','Import pasted JSON':'导入粘贴的 JSON','Remove imported rules':'移除导入的规则','Paste HMA export here':'在此粘贴 HMA 导出内容','Rule simulator':'规则模拟器','Check saved rules':'检查已保存规则','Config':'配置','View config':'查看配置','Reset my rules':'重置我的规则'};
+const $=id=>document.getElementById(id),copy=o=>JSON.parse(JSON.stringify(o));
+const fresh=()=>({enabled:true,global:'black',callerMode:'all',allowSystem:true,hide:[],allow:[],scope:[],exempt:[],per:{},base:null});
+const blank=()=>({defaultConfig:{},templates:{},settingsTemplates:{},scope:{}});
+const ok=p=>/^[A-Za-z0-9._]+$/.test(p);
+let ui=fresh(),all=[],user=[],n=0,zh=false;
+function build(ui,user){
+  if(!ui.enabled)return blank();
+  const c=Object.assign(blank(),copy(ui.base||{})),s=c.scope=c.scope||{};
+  const entry=(m,l)=>({useWhitelist:m!=='black',excludeSystemApps:m!=='black'&&ui.allowSystem,extraAppList:[...l],extraOppositeAppList:[],applyTemplates:[],applyPresets:[]});
+  const g=ui.global,list=g==='black'?ui.hide:g==='allow'?ui.allow:[];
+  if(g!=='black'||ui.hide.length)for(const p of ui.callerMode==='all'?['*']:ui.scope)s[p]=s[p]||entry(g,list);
+  for(const p in ui.per)s[p]=entry(ui.per[p].mode,ui.per[p].list);
+  for(const p of ui.exempt)delete s[p];
+  if(ui.hide.length)for(const p in s){
+    const e=s[p],h=new Set(ui.hide),a=new Set(e.extraAppList),o=new Set(e.extraOppositeAppList);
+    for(const x of h){if(e.useWhitelist){a.delete(x);o.add(x)}else{a.add(x);o.delete(x)}}
+    e.extraAppList=[...a];e.extraOppositeAppList=[...o];
+  }
+  if(s['*'])for(const p of ui.exempt)s[p]=entry('black',[]);
+  return c;
+}
+const pairs=c=>[...Object.entries(c.scope).filter(x=>x[0]!=='*').map(x=>x[1]),...(c.scope['*']?user.filter(p=>!c.scope[p]).map(()=>c.scope['*']):[])].reduce((t,e)=>{
+  const a=(e.extraAppList||[]).length,tp=(e.applyTemplates||[]).reduce((m,k)=>m+(((c.templates||{})[k]||{}).appList||[]).length,0);
+  return t+(e.useWhitelist?Math.max(0,(e.excludeSystemApps?user:all).length-a-tp):a+tp)},0);
+const sh=c=>new Promise(r=>{const k='cb'+(++n);window[k]=(e,o,x)=>{delete window[k];r({e,o,x})};ksu.exec(c,'{}',k)});
+const say=t=>$('out').textContent=t;
+const run=async c=>{const r=await sh(c+' 2>&1');say(r.o||r.x||'Done');return r};
+const own=async()=>(await sh(`[ -f ${D}/own ]`)).e===0;
+const read=async f=>{const r=await sh(`cat ${f}`);if(r.e!==0)return null;try{return JSON.parse(r.o)}catch(e){say(f+' is not valid JSON');throw e}};
+const write=(f,o)=>sh(`mkdir -p ${D} && echo ${btoa(unescape(encodeURIComponent(JSON.stringify(o))))} | base64 -d > ${f}.tmp && mv ${f}.tmp ${f}`);
+function cur(){
+  const w=$('which').value;if(w!=='per')return ui[w];
+  const e=ui.per[$('caller').value];return e?e.list:null;
+}
+function draw(){
+  $('perBox').hidden=$('which').value!=='per';
+  $('perMode').value=(ui.per[$('caller').value]||{}).mode||'';
+  const l=cur(),sel=new Set(l||[]),q=$('q').value.toLowerCase(),f=$('filter').value,u=new Set(user);
+  const src=['scope','exempt'].includes($('which').value)?user:all;
+  $('apps').innerHTML=!l?'<label>Choose a rule type first.</label>':src.filter(p=>p.toLowerCase().includes(q)&&(f==='all'||f==='user'&&u.has(p)||f==='system'&&!u.has(p)||f==='sel'&&sel.has(p)))
+    .sort((a,b)=>sel.has(b)-sel.has(a)).map(p=>`<label><input type="checkbox" value="${p}" ${sel.has(p)?'checked':''}>${p}</label>`).join('');
+}
+const form=()=>{for(const k of ['global','callerMode'])$(k).value=ui[k];for(const k of ['enabled','allowSystem'])$(k).checked=ui[k];draw()};
+async function load(){
+  const names=async f=>(await sh('pm list packages '+f)).o.split('\n').map(s=>s.replace('package:','').trim()).filter(ok).sort();
+  all=await names('');user=await names('-3');
+  for(const id of ['caller','simA','simB'])$(id).innerHTML=(id==='simB'?all:user).map(p=>`<option>${p}</option>`).join('');
+  const saved=await read(U);
+  ui=Object.assign(fresh(),saved||{base:await read(F)});
+  $('src').value=await own()?'own':'hma';form();
+}
+function importJson(t){
+  let j;try{j=JSON.parse(t)}catch(e){return say('That is not valid JSON.')}
+  if(!j||typeof j.scope!=='object')return say('No HMA rules ("scope") found.');
+  ui.base=j;say('Imported '+Object.keys(j.scope).length+' app rules. Tap Save rules.');
+}
+const A={
+  status:async()=>run(`echo "Source setting: $([ -f ${D}/own ] && echo own || echo HMA)"; ${T} status`),
+  sync:()=>run('sh /data/adb/modules/tosya/action.sh'),
+  log:()=>run('tail -n 40 /data/adb/modules/tosya/state/sync.log'),
+  async setSrc(){
+    const o=$('src').value==='own';
+    if(o&&(await sh(`[ -f ${F} ]`)).e!==0)return say('Save your rules first.');
+    const r=await sh(o?`mkdir -p ${D} && touch ${D}/own`:`rm -f ${D}/own`);say(r.e===0?'Source set. Reboot to apply it.':r.x);
+  },
+  async save(){
+    const c=build(ui,user),k=pairs(c);
+    if(k>65000)return say(`Too many rules (about ${k}, limit 65536). Affect fewer apps.`);
+    let r=await write(F,c);if(r.e===0)r=await write(U,ui);
+    say(r.e===0?`Saved, about ${k} pairs. If your own rules were active at boot, tap Sync now.`:'Save failed: '+r.x);
+  },
+  discard:async()=>{await load();say('Reloaded saved rules.')},
+  preset(){const l=cur();if(!l)return;for(const p of all)if(/magisk|kernelsu|ksuwebui|hidemyapplist|hma_oss|lsposed|xposed|termux|fusehide|apktool|shizuku|swiftbackup|appmanager|duckdetector/i.test(p)&&!l.includes(p))l.push(p);draw()},
+  clear(){const l=cur();if(l){l.length=0;draw()}},
+  async live(){
+    const r=await sh(`S=$(ls -t /data/misc/hide_my_applist_*/config.json /data/system/hide_my_applist_*/config.json 2>/dev/null | head -n 1); [ -n "$S" ] || exit 1; mkdir -p ${D}; cp "\${S%/*}"/preset_cache*.json ${D}/ 2>/dev/null; cat "$S"`);
+    r.e===0?importJson(r.o):say('No HMA config found.');
+  },
+  paste:()=>importJson($('json').value),
+  drop(){ui.base=null;say('Imported rules removed. Tap Save rules.')},
+  async sim(){const a=$('simA').value,b=$('simB').value,c=await own()?`--config ${F}`:'';if(ok(a)&&ok(b))run(`${T} ${c} explain ${a} ${b}`)},
+  view:()=>run(`cat ${F}`),
+  async reset(){if(!confirm('Delete your own rules and go back to HMA after a reboot?'))return;await sh(`rm -f ${F} ${U} ${D}/own`);await load();say('Reset. Reboot to follow HMA.')}
+};
+document.onclick=e=>{const a=e.target.dataset.a;if(a&&window.ksu)A[a]()};
+for(const k of ['global','callerMode'])$(k).onchange=e=>ui[k]=e.target.value;
+for(const k of ['enabled','allowSystem'])$(k).onchange=e=>ui[k]=e.target.checked;
+for(const k of ['which','caller','filter'])$(k).onchange=draw;
+$('q').oninput=draw;
+$('perMode').onchange=e=>{const p=$('caller').value,m=e.target.value;if(m)ui.per[p]={mode:m,list:(ui.per[p]||{}).list||[]};else delete ui.per[p];draw()};
+$('apps').onchange=e=>{const l=cur(),v=e.target.value,i=l.indexOf(v);if(e.target.checked){if(i<0)l.push(v)}else if(i>=0)l.splice(i,1)};
+$('file').onchange=async e=>{const f=e.target.files[0];if(f)importJson(await f.text())};
+$('lang').onclick=()=>{
+  zh=!zh;$('lang').textContent=zh?'EN':'中文';
+  for(const el of document.querySelectorAll('button,option,h2,span,textarea,input[type=search]')){
+    const key=el.tagName==='TEXTAREA'||el.type==='search'?'placeholder':'textContent';
+    el.en=el.en||el[key];if(ZH[el.en])el[key]=zh?ZH[el.en]:el.en;
+  }
+};
+if(window.ksu)load().then(A.status);else say('Open this page from the KernelSU manager.');
+</script>
