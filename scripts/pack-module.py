@@ -197,6 +197,10 @@ def main() -> None:
             add_bytes(zf, "icon.png", icon_path.read_bytes(), 0o644)
         for name in scripts:
             add_bytes(zf, name, read_lf(args.module_dir / name), 0o755)
+        for web in sorted((args.module_dir / "webroot").rglob("*")):
+            if web.is_file():
+                name = web.relative_to(args.module_dir).as_posix()
+                add_bytes(zf, name, read_lf(web), 0o644)
         add_bytes(zf, "bin/tosya-sync", sync_bytes, 0o755)
         if args.uidbench.is_file():
             ub = args.uidbench.read_bytes()
